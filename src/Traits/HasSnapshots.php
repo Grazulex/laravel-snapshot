@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Grazulex\LaravelSnapshot\Traits;
 
+use Grazulex\LaravelSnapshot\Events\SnapshotRestored;
 use Grazulex\LaravelSnapshot\Models\ModelSnapshot;
 use Grazulex\LaravelSnapshot\Reports\SnapshotReport;
 use Grazulex\LaravelSnapshot\Snapshot;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
 
 /**
@@ -162,7 +164,13 @@ trait HasSnapshots
 
         $this->fill($attributes);
 
-        return $this->save();
+        $saved = $this->save();
+
+        if ($saved) {
+            Event::dispatch(new SnapshotRestored($this, $snapshot->id, $report));
+        }
+
+        return $saved;
     }
 
     /**
@@ -197,6 +205,10 @@ trait HasSnapshots
 
         $this->lastSnapshotRestoreReport = $report;
         $copy->lastSnapshotRestoreReport = $report;
+
+        if (! $options['dry_run'] && $copy->exists) {
+            Event::dispatch(new SnapshotRestored($copy, $snapshot->id, $report));
+        }
 
         return $copy;
     }

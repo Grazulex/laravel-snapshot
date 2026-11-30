@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Grazulex\LaravelSnapshot;
 
+use Grazulex\LaravelSnapshot\Events\SnapshotCreated;
+use Grazulex\LaravelSnapshot\Events\SnapshotDeleted;
 use Grazulex\LaravelSnapshot\Models\ModelSnapshot;
 use Grazulex\LaravelSnapshot\Storage\ArrayStorage;
 use Grazulex\LaravelSnapshot\Storage\DatabaseStorage;
@@ -11,11 +13,18 @@ use Grazulex\LaravelSnapshot\Storage\FileStorage;
 use Grazulex\LaravelSnapshot\Storage\SnapshotStorage;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
 
 class Snapshot
 {
     private static ?SnapshotStorage $storage = null;
+
+    /** @var array<int, callable> */
+    private static array $beforeSerializationHooks = [];
+
+    /** @var array<int, callable> */
+    private static array $afterSerializationHooks = [];
 
     /**
      * Save a manual snapshot with a given label.
@@ -85,7 +94,13 @@ class Snapshot
      */
     public static function delete(string $label): bool
     {
-        return self::getStorage()->delete($label);
+        $deleted = self::getStorage()->delete($label);
+
+        if ($deleted) {
+            Event::dispatch(new SnapshotDeleted($label));
+        }
+
+        return $deleted;
     }
 
     /**
@@ -130,87 +145,62 @@ class Snapshot
     }
 
     /**
+     * Register a callback run before a value is serialized into a snapshot.
+     *
+     * The callback receives the value and may return a replacement (for example a
+     * prepared clone of the model). Returning null keeps the current value.
+     */
+    public static function beforeSerialization(callable $callback): void
+    {
+        self::$beforeSerializationHooks[] = $callback;
+    }
+
+    /**
+     * Register a callback run after a value has been serialized into a snapshot.
+     *
+     * The callback receives the value and the serialized data array, and must
+     * return the data array to store. A non-array return value is ignored.
+     */
+    public static function afterSerialization(callable $callback): void
+    {
+        self::$afterSerializationHooks[] = $callback;
+    }
+
+    /**
+     * Remove every registered serialization hook.
+     */
+    public static function flushSerializationHooks(): void
+    {
+        self::$beforeSerializationHooks = [];
+        self::$afterSerializationHooks = [];
+    }
+
+    /**
      * Serialize a model for storage (public for trait access).
+     *
+     * Registered beforeSerialization() and afterSerialization() hooks are applied.
      */
     public static function serializeModel($model): array
     {
-        if ($model instanceof Model) {
-            $excludeFields = config('snapshot.automatic.exclude_fields', []);
+        foreach (self::$beforeSerializationHooks as $hook) {
+            $result = $hook($model);
 
-            $source = config('snapshot.serialization.include_hidden', false)
-                ? (clone $model)->makeVisible($model->getHidden())
-                : $model;
-
-            $attributes = $source->toArray();
-
-            // Remove excluded fields
-            foreach ($excludeFields as $field) {
-                unset($attributes[$field]);
+            if ($result !== null) {
+                $model = $result;
             }
-
-            $original = array_diff_key($model->getOriginal(), array_flip($excludeFields));
-
-            [$encryptFields, $maskFields] = self::sensitiveFieldsFor($model);
-
-            $masked = [];
-            $encrypted = [];
-            $mask = config('snapshot.sensitive.mask', '********');
-
-            foreach ($maskFields as $field) {
-                if (array_key_exists($field, $attributes)) {
-                    $attributes[$field] = $mask;
-                    $masked[$field] = true;
-                }
-
-                if (array_key_exists($field, $original)) {
-                    $original[$field] = $mask;
-                    $masked[$field] = true;
-                }
-            }
-
-            foreach ($encryptFields as $field) {
-                if (array_key_exists($field, $attributes)) {
-                    $attributes[$field] = self::encryptValue($attributes[$field]);
-                    $encrypted[$field] = true;
-                }
-
-                if (array_key_exists($field, $original)) {
-                    $original[$field] = self::encryptValue($original[$field]);
-                    $encrypted[$field] = true;
-                }
-            }
-
-            $data = [
-                'class' => get_class($model),
-                'attributes' => $attributes,
-                'original' => $original,
-                'timestamp' => now()->toISOString(),
-            ];
-
-            if ($encrypted !== []) {
-                $data['encrypted'] = array_keys($encrypted);
-            }
-
-            if ($masked !== []) {
-                $data['masked'] = array_keys($masked);
-            }
-
-            return $data;
         }
 
-        if (is_array($model) || is_object($model)) {
-            return [
-                'class' => is_object($model) ? get_class($model) : 'array',
-                'data' => json_decode(json_encode($model), true),
-                'timestamp' => now()->toISOString(),
-            ];
+        $data = self::serializeValue($model);
+
+        foreach (self::$afterSerializationHooks as $hook) {
+            $result = $hook($model, $data);
+
+            if (is_array($result)) {
+                $data = $result;
+            }
         }
 
-        return [
-            'class' => gettype($model),
-            'data' => $model,
-            'timestamp' => now()->toISOString(),
-        ];
+        return $data;
     }
 
     /**
@@ -304,6 +294,90 @@ class Snapshot
         }
 
         return $attributes;
+    }
+
+    /**
+     * Serialize a value without running the serialization hooks.
+     */
+    private static function serializeValue($model): array
+    {
+        if ($model instanceof Model) {
+            $excludeFields = config('snapshot.automatic.exclude_fields', []);
+
+            $source = config('snapshot.serialization.include_hidden', false)
+                ? (clone $model)->makeVisible($model->getHidden())
+                : $model;
+
+            $attributes = $source->toArray();
+
+            // Remove excluded fields
+            foreach ($excludeFields as $field) {
+                unset($attributes[$field]);
+            }
+
+            $original = array_diff_key($model->getOriginal(), array_flip($excludeFields));
+
+            [$encryptFields, $maskFields] = self::sensitiveFieldsFor($model);
+
+            $masked = [];
+            $encrypted = [];
+            $mask = config('snapshot.sensitive.mask', '********');
+
+            foreach ($maskFields as $field) {
+                if (array_key_exists($field, $attributes)) {
+                    $attributes[$field] = $mask;
+                    $masked[$field] = true;
+                }
+
+                if (array_key_exists($field, $original)) {
+                    $original[$field] = $mask;
+                    $masked[$field] = true;
+                }
+            }
+
+            foreach ($encryptFields as $field) {
+                if (array_key_exists($field, $attributes)) {
+                    $attributes[$field] = self::encryptValue($attributes[$field]);
+                    $encrypted[$field] = true;
+                }
+
+                if (array_key_exists($field, $original)) {
+                    $original[$field] = self::encryptValue($original[$field]);
+                    $encrypted[$field] = true;
+                }
+            }
+
+            $data = [
+                'class' => get_class($model),
+                'attributes' => $attributes,
+                'original' => $original,
+                'timestamp' => now()->toISOString(),
+            ];
+
+            if ($encrypted !== []) {
+                $data['encrypted'] = array_keys($encrypted);
+            }
+
+            if ($masked !== []) {
+                $data['masked'] = array_keys($masked);
+            }
+
+            return $data;
+        }
+
+        if (is_array($model) || is_object($model)) {
+            return [
+                'class' => is_object($model) ? get_class($model) : 'array',
+                'data' => json_decode(json_encode($model), true),
+                'timestamp' => now()->toISOString(),
+            ];
+        }
+
+        return [
+            'class' => gettype($model),
+            'data' => $model,
+            'timestamp' => now()->toISOString(),
+        ];
     }
 
     /**
@@ -410,6 +484,14 @@ class Snapshot
                 ],
             ]);
         }
+
+        Event::dispatch(new SnapshotCreated(
+            $label,
+            $model instanceof Model ? get_class($model) : (isset($data['class']) && is_string($data['class']) ? $data['class'] : gettype($model)),
+            $model instanceof Model ? $model->getKey() : null,
+            $eventType,
+            $data,
+        ));
 
         return $result;
     }
