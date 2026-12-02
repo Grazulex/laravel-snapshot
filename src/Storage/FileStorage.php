@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Grazulex\LaravelSnapshot\Storage;
 
+use InvalidArgumentException;
+
 class FileStorage implements StorageInterface
 {
     private string $storagePath;
@@ -30,6 +32,10 @@ class FileStorage implements StorageInterface
      */
     public function load(string $label): ?array
     {
+        if (! $this->isSafeLabel($label)) {
+            return null;
+        }
+
         $filePath = $this->getFilePath($label);
 
         if (! file_exists($filePath)) {
@@ -69,6 +75,10 @@ class FileStorage implements StorageInterface
      */
     public function delete(string $label): bool
     {
+        if (! $this->isSafeLabel($label)) {
+            return false;
+        }
+
         $filePath = $this->getFilePath($label);
 
         if (file_exists($filePath)) {
@@ -106,7 +116,22 @@ class FileStorage implements StorageInterface
      */
     private function getFilePath(string $label): string
     {
+        if (! $this->isSafeLabel($label)) {
+            throw new InvalidArgumentException(
+                'A snapshot label stored by the file driver cannot be empty, "." or "..", nor contain "/", "\\" or a NUL byte.'
+            );
+        }
+
         return $this->storagePath.'/'.$label.'.json';
+    }
+
+    /**
+     * Determine whether a label maps to a file inside the storage directory.
+     */
+    private function isSafeLabel(string $label): bool
+    {
+        return ! in_array($label, ['', '.', '..'], true)
+            && strpbrk($label, "/\\\0") === false;
     }
 
     /**
