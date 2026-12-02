@@ -44,7 +44,10 @@ return [
     | Default Serialization Options
     |--------------------------------------------------------------------------
     |
-    | Configure how models should be serialized by default
+    | Configure how models should be serialized by default. When
+    | "include_hidden" is false, the attributes a model lists in $hidden (or
+    | leaves out of $visible) are kept out of both the "attributes" and the
+    | "original" sections of a snapshot.
     |
     */
     'serialization' => [
