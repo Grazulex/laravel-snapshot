@@ -216,7 +216,11 @@ class SnapshotReport
         $csv = "Label,Event Type,Created At\n";
 
         foreach ($snapshots as $snapshot) {
-            $csv .= "\"{$snapshot['label']}\",\"{$snapshot['event_type']}\",\"{$snapshot['created_at']}\"\n";
+            $csv .= implode(',', [
+                $this->csvField($snapshot['label']),
+                $this->csvField($snapshot['event_type']),
+                $this->csvField($snapshot['created_at']),
+            ])."\n";
         }
 
         return $csv;
@@ -228,5 +232,22 @@ class SnapshotReport
     private function html(mixed $value): string
     {
         return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /**
+     * Quote a value for the CSV report.
+     *
+     * Double quotes are doubled, and a value that a spreadsheet would read as
+     * a formula is prefixed with a single quote.
+     */
+    private function csvField(mixed $value): string
+    {
+        $value = (string) $value;
+
+        if ($value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $value = "'".$value;
+        }
+
+        return '"'.str_replace('"', '""', $value).'"';
     }
 }
