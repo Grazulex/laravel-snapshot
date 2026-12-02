@@ -304,7 +304,9 @@ class Snapshot
         if ($model instanceof Model) {
             $excludeFields = config('snapshot.automatic.exclude_fields', []);
 
-            $source = config('snapshot.serialization.include_hidden', false)
+            $includeHidden = (bool) config('snapshot.serialization.include_hidden', false);
+
+            $source = $includeHidden
                 ? (clone $model)->makeVisible($model->getHidden())
                 : $model;
 
@@ -316,6 +318,10 @@ class Snapshot
             }
 
             $original = array_diff_key($model->getOriginal(), array_flip($excludeFields));
+
+            if (! $includeHidden) {
+                $original = self::withoutHiddenAttributes($model, $original);
+            }
 
             [$encryptFields, $maskFields] = self::sensitiveFieldsFor($model);
 
@@ -378,6 +384,30 @@ class Snapshot
             'data' => $model,
             'timestamp' => now()->toISOString(),
         ];
+    }
+
+    /**
+     * Apply the model's $visible and $hidden lists to a set of raw attributes,
+     * the same way Eloquent does when it serializes the model.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    private static function withoutHiddenAttributes(Model $model, array $values): array
+    {
+        $visible = $model->getVisible();
+
+        if ($visible !== []) {
+            $values = array_intersect_key($values, array_flip($visible));
+        }
+
+        $hidden = $model->getHidden();
+
+        if ($hidden !== []) {
+            $values = array_diff_key($values, array_flip($hidden));
+        }
+
+        return $values;
     }
 
     /**

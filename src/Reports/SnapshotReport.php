@@ -132,8 +132,8 @@ class SnapshotReport
                 [
                     'name' => 'report-template.html',
                     'replacements' => [
-                        'MODEL_CLASS' => get_class($this->model),
-                        'MODEL_ID' => $this->model->getKey(),
+                        'MODEL_CLASS' => $this->html(get_class($this->model)),
+                        'MODEL_ID' => $this->html($this->model->getKey()),
                         'GENERATED_AT' => now()->format('Y-m-d H:i:s'),
                         'TOTAL_SNAPSHOTS' => 0,
                     ],
@@ -154,10 +154,10 @@ class SnapshotReport
             $snapshotItems[] = [
                 'name' => 'snapshot-item.html',
                 'replacements' => [
-                    'EVENT_CLASS' => "event-{$snapshot['event_type']}",
-                    'SNAPSHOT_LABEL' => $snapshot['label'],
-                    'EVENT_TYPE' => $snapshot['event_type'],
-                    'CREATED_AT' => $snapshot['created_at'],
+                    'EVENT_CLASS' => $this->html("event-{$snapshot['event_type']}"),
+                    'SNAPSHOT_LABEL' => $this->html($snapshot['label']),
+                    'EVENT_TYPE' => $this->html($snapshot['event_type']),
+                    'CREATED_AT' => $this->html($snapshot['created_at']),
                     'DIFF_CONTENT' => $this->generateDiffContent(),
                 ],
             ];
@@ -167,8 +167,8 @@ class SnapshotReport
             [
                 'name' => 'report-template.html',
                 'replacements' => [
-                    'MODEL_CLASS' => get_class($this->model),
-                    'MODEL_ID' => $this->model->getKey(),
+                    'MODEL_CLASS' => $this->html(get_class($this->model)),
+                    'MODEL_ID' => $this->html($this->model->getKey()),
                     'GENERATED_AT' => now()->format('Y-m-d H:i:s'),
                     'TOTAL_SNAPSHOTS' => count($snapshots),
                 ],
@@ -216,9 +216,38 @@ class SnapshotReport
         $csv = "Label,Event Type,Created At\n";
 
         foreach ($snapshots as $snapshot) {
-            $csv .= "\"{$snapshot['label']}\",\"{$snapshot['event_type']}\",\"{$snapshot['created_at']}\"\n";
+            $csv .= implode(',', [
+                $this->csvField($snapshot['label']),
+                $this->csvField($snapshot['event_type']),
+                $this->csvField($snapshot['created_at']),
+            ])."\n";
         }
 
         return $csv;
+    }
+
+    /**
+     * Escape a value for the HTML report.
+     */
+    private function html(mixed $value): string
+    {
+        return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /**
+     * Quote a value for the CSV report.
+     *
+     * Double quotes are doubled, and a value that a spreadsheet would read as
+     * a formula is prefixed with a single quote.
+     */
+    private function csvField(mixed $value): string
+    {
+        $value = (string) $value;
+
+        if ($value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $value = "'".$value;
+        }
+
+        return '"'.str_replace('"', '""', $value).'"';
     }
 }
