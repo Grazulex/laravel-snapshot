@@ -105,8 +105,8 @@ Perfect for:
 
 ## 🔧 Requirements
 
-- **PHP**: ^8.4
-- **Laravel**: ^12.19
+- **PHP**: ^8.4 (8.4, 8.5 and 8.6 are tested)
+- **Laravel**: ^13.0
 - **Carbon**: ^3.10
 
 ## 🧪 Quality Assurance
